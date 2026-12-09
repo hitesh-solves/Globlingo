@@ -28,6 +28,8 @@ public class TranscriptService {
 
     private static final Duration CACHE_TTL = Duration.ofHours(6);
     private static final int MAX_CACHE_ENTRIES = 500;
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(TranscriptService.class);
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
@@ -75,13 +77,16 @@ public class TranscriptService {
         // player API. Costs zero paid-provider credits when captions exist.
         TranscriptResponse direct = localProvider.fetchDirectYouTube(videoId, lang);
         if (direct != null) {
+            log.info("Transcript provider selected: YOUTUBE_INNERTUBE for {} lang={}", videoId, lang);
             cacheResponse(videoId + "|" + lang, direct);
             return direct;
         }
+        log.info("YouTube native captions unavailable for {} lang={}; trying Supadata", videoId, lang);
 
         YouTubeApiException supadataError;
         try {
             TranscriptResponse supadata = fetchFromSupadata(videoId, lang);
+            log.info("Transcript provider selected: SUPADATA for {} lang={}", videoId, lang);
             cacheResponse(videoId + "|" + lang, supadata);
             return supadata;
         } catch (YouTubeApiException exception) {
@@ -91,6 +96,7 @@ public class TranscriptService {
         // Secondary provider: ScrapeCreators — only called when Supadata fails.
         try {
             TranscriptResponse scraped = fetchFromScrapeCreators(videoId, lang);
+            log.info("Transcript provider selected: SCRAPECREATORS for {} lang={}", videoId, lang);
             cacheResponse(videoId + "|" + lang, scraped);
             return scraped;
         } catch (YouTubeApiException scrapeError) {

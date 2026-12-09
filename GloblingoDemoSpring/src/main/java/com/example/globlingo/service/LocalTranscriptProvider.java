@@ -150,7 +150,13 @@ public class LocalTranscriptProvider {
                     if (lc.equals(want) || lc.startsWith(want + "-")) { chosen = t; break; }
                 }
             }
-            if (chosen == null) chosen = tracks.get(0);
+            if (chosen == null) {
+                // Requested language genuinely unavailable — let paid providers
+                // try (they may offer translations YouTube doesn't list).
+                log.info("No YouTube caption track for lang={} on {}; available={}",
+                        want, videoId, tracks);
+                return null;
+            }
             String baseUrl = chosen.path("baseUrl").asText(null);
             String trackLang = chosen.path("languageCode").asText(lang);
             if (baseUrl == null) return null;
