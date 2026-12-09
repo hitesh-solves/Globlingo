@@ -71,9 +71,19 @@ public class TranscriptService {
     }
 
     private TranscriptResponse fetchTranscript(String videoId, String lang) {
+        // Free first: YouTube's own caption tracks via the Innertube ANDROID
+        // player API. Costs zero paid-provider credits when captions exist.
+        TranscriptResponse direct = localProvider.fetchDirectYouTube(videoId, lang);
+        if (direct != null) {
+            cacheResponse(videoId + "|" + lang, direct);
+            return direct;
+        }
+
         YouTubeApiException supadataError;
         try {
-            return fetchFromSupadata(videoId, lang);
+            TranscriptResponse supadata = fetchFromSupadata(videoId, lang);
+            cacheResponse(videoId + "|" + lang, supadata);
+            return supadata;
         } catch (YouTubeApiException exception) {
             supadataError = exception;
         }
@@ -222,9 +232,8 @@ public class TranscriptService {
     }
 
     private TranscriptResponse tryLocalProviders(String videoId, String lang) {
-        // Free keyless path first: signed captionTracks from the watch page.
-        TranscriptResponse direct = localProvider.fetchDirectYouTube(videoId, lang);
-        if (direct != null) return direct;
+        // Direct YouTube captions are attempted first in fetchTranscript();
+        // here only yt-dlp and whisper remain as last resorts.
         TranscriptResponse result = localProvider.fetchWithYtdlp(videoId, lang);
         if (result == null) result = localProvider.fetchWithWhisper(videoId, lang);
         return result;

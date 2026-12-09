@@ -162,7 +162,13 @@ public class LocalTranscriptProvider {
             List<TranscriptResponse.TranscriptChunk> chunks = parseTimedTextXml(xml);
             if (chunks.isEmpty()) return null;
             log.info("direct YouTube captions for {} lang={}: {} chunks", videoId, lang, chunks.size());
-            return new TranscriptResponse(videoId, trackLang, List.of(trackLang), chunks);
+            List<String> available = new ArrayList<>();
+            for (JsonNode t : tracks) {
+                String lc = t.path("languageCode").asText("");
+                if (!lc.isBlank() && !available.contains(lc)) available.add(lc);
+            }
+            if (available.isEmpty()) available.add(trackLang);
+            return new TranscriptResponse(videoId, trackLang, available, chunks);
         } catch (Exception e) {
             log.warn("direct YouTube captions failed for {}: {}", videoId, e.getMessage());
             return null;
