@@ -798,7 +798,8 @@ function renderHome() {
 
   const key = [selectedLanguage, filters.homeCategory].join('|');
   if (homeSearch.key !== key) {
-    homeSearch = { key, videos: [], nextPageTokens: {}, loading: false, error: '' };
+    homeSearch = { key, videos: [], nextPageTokens: {}, loading: false, error: '',
+      refreshOrder: homeSearch.refreshOrder, freshDays: homeSearch.freshDays };
     loadHomeVideos();
   }
   const list = homeSearch.videos;
@@ -1041,7 +1042,7 @@ function mergeUniqueVideos(existing, additions) {
 
 /* A language filter can be used without text in the search box. Keep the
    user's text untouched and send a useful language-specific query instead. */
-function searchExploreLanguage(language, freshDays = null) {
+function searchExploreLanguage(language, freshDays = exploreFreshDays) {
   const languageCode = LANGUAGES.some((item) => item.code === language) ? language : getActiveLanguage();
   const query = buildExploreQuery(languageCode);
   searchExternalVideos(query, languageCode, null, freshDays);
@@ -3446,6 +3447,15 @@ function setFooterYear() {
 
 function init() {
   buildLanguageSelect();
+  /* Seed rotating discovery params so each app open surfaces different
+     YouTube rankings/freshness windows instead of identical results. */
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  homeSearch.refreshOrder = pick(['relevance', 'viewCount', 'date']);
+  homeSearch.freshDays = pick([null, 7, 30]);
+  exploreFreshDays = pick([null, 7, 30, 90]);
+  shortsState.refreshTerm = pick(['', 'vlog', 'daily', 'fun', 'life', 'challenge']);
+  shortsState.freshDays = pick([null, 1, 7, 30, 90]);
+
   buildExploreFilters();
   buildShortsFilters();
   buildTutorLanguageOptions();
