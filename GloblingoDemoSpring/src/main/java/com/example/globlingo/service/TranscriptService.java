@@ -222,6 +222,9 @@ public class TranscriptService {
     }
 
     private TranscriptResponse tryLocalProviders(String videoId, String lang) {
+        // Free keyless path first: signed captionTracks from the watch page.
+        TranscriptResponse direct = localProvider.fetchDirectYouTube(videoId, lang);
+        if (direct != null) return direct;
         TranscriptResponse result = localProvider.fetchWithYtdlp(videoId, lang);
         if (result == null) result = localProvider.fetchWithWhisper(videoId, lang);
         return result;

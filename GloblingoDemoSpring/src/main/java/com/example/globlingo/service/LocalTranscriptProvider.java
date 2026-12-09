@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.URI;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -105,6 +106,65 @@ public class LocalTranscriptProvider {
         } finally {
             deleteTree(workDir);
         }
+    }
+
+    /** Free fallback: read captionTracks from the public watch page and fetch
+       the signed timedtext VTT directly — no API key, works from datacenter IPs
+       where yt-dlp's player-API extraction is blocked. */
+    public TranscriptResponse fetchDirectYouTube(String videoId, String lang) {
+        try {
+            String watchUrl = "https://www.youtube.com/watch?v=" + videoId;
+            String html = httpGet(watchUrl, "text/html");
+            if (html == null) return null;
+            // captionTracks appear as JSON inside ytInitialPlayerResponse.
+            int idx = html.indexOf("captionTracks");
+            if (idx < 0) return null;
+            String baseUrl = null;
+            String trackLang = null;
+            // Scan a window after captionTracks for baseUrl + languageCode pairs.
+            String window = html.substring(idx, Math.min(html.length(), idx + 20000));
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"baseUrl\":\"([^\"]+)\"").matcher(window);
+            java.util.regex.Matcher lm = java.util.regex.Pattern
+                    .compile("\"languageCode\":\"([^\"]+)\"").matcher(window);
+            List<String> urls = new ArrayList<>();
+            List<String> langs = new ArrayList<>();
+            while (m.find()) urls.add(m.group(1).replace("\u0026", "&"));
+            while (lm.find()) langs.add(m.group(1));
+            // Prefer exact language, then language prefix, then first track.
+            String want = lang == null ? "en" : lang.toLowerCase(Locale.ROOT);
+            for (int i = 0; i < urls.size(); i++) {
+                String l = i < langs.size() ? langs.get(i).toLowerCase(Locale.ROOT) : "";
+                if (l.equals(want) || l.startsWith(want + "-")) { baseUrl = urls.get(i); trackLang = langs.get(i); break; }
+            }
+            if (baseUrl == null && !urls.isEmpty()) { baseUrl = urls.get(0); trackLang = langs.isEmpty() ? lang : langs.get(0); }
+            if (baseUrl == null) return null;
+            String vtt = httpGet(baseUrl + "&fmt=vtt", "text/vtt");
+            if (vtt == null || vtt.isBlank()) return null;
+            Path tmp = Files.createTempFile("globlingo-direct-", ".vtt");
+            Files.writeString(tmp, vtt, StandardCharsets.UTF_8);
+            List<TranscriptResponse.TranscriptChunk> chunks = parseVtt(tmp);
+            Files.deleteIfExists(tmp);
+            if (chunks.isEmpty()) return null;
+            log.info("direct YouTube captions for {} lang={}: {} chunks", videoId, lang, chunks.size());
+            return new TranscriptResponse(videoId, trackLang != null ? trackLang : lang,
+                    List.of(trackLang != null ? trackLang : lang), chunks);
+        } catch (Exception e) {
+            log.warn("direct YouTube captions failed for {}: {}", videoId, e.getMessage());
+            return null;
+        }
+    }
+
+    private String httpGet(String url, String accept) throws IOException, InterruptedException {
+        java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .header("Accept", accept)
+                .GET().build();
+        java.net.http.HttpResponse<String> res = java.net.http.HttpClient.newHttpClient()
+                .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        return res.statusCode() == 200 ? res.body() : null;
     }
 
     /** Try faster-whisper via helper script. Returns null when unavailable/fails. */
