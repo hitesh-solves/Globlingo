@@ -2000,6 +2000,13 @@ function highlightYouTubeSubtitle() {
   }
   lines.forEach((line, index) => line.classList.toggle('is-speaking', index === activeIndex));
   highlightWatchWord(activeIndex, time);
+  if (!window.__syncLogCount) window.__syncLogCount = 0;
+  if ((window.__syncLogCount++ % 40) === 0) {
+    const al = activeIndex >= 0 ? youtubeSubtitles.lines[activeIndex] : null;
+    console.log('[subs-sync] video=' + (youtubeSubtitles.videoId || '?') + ' t=' + time.toFixed(1)
+      + ' active=' + activeIndex + '/' + youtubeSubtitles.lines.length
+      + (al ? ' chunk=[' + al.time.toFixed(1) + ',' + (al.end || 0).toFixed(1) + ')' : ''));
+  }
   const active = lines[activeIndex];
   if (active && active.scrollIntoView) {
     const list = qs('#subtitle-list');
@@ -2086,9 +2093,8 @@ function loadYouTubePlayer(video) {
       events: {
         onStateChange: (event) => {
           // YT.PlayerState: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-          if (event.data === 1) { startYouTubeSync(); prefetchAutoplayNext(); }
-          else if (event.data === 0) { stopYouTubeSync(); maybeAutoplayNext(); }
-          else if (event.data === 2) stopYouTubeSync();
+          if (event.data === 1) { startYouTubeSync(); }
+          else if (event.data === 0 || event.data === 2) { stopYouTubeSync(); }
         },
       },
     });
