@@ -129,7 +129,9 @@ public class LocalTranscriptProvider {
                     .compile("\"languageCode\":\"([^\"]+)\"").matcher(window);
             List<String> urls = new ArrayList<>();
             List<String> langs = new ArrayList<>();
-            while (m.find()) urls.add(m.group(1).replace("\u0026", "&"));
+            while (m.find()) urls.add(m.group(1)
+                    .replace("\\" + "u0026", "&")
+                    .replace("\\" + "/", "/"));
             while (lm.find()) langs.add(m.group(1));
             // Prefer exact language, then language prefix, then first track.
             String want = lang == null ? "en" : lang.toLowerCase(Locale.ROOT);

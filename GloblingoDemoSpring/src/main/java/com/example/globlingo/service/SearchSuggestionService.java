@@ -51,7 +51,7 @@ public class SearchSuggestionService {
 
     /** Ordered, de-duplicated suggestion strings for a partial query. */
     public List<String> suggest(String query, String gl, String hl) {
-        if (!isConfigured() || query == null) return List.of();
+        if (query == null) return List.of();
         String q = query.trim();
         if (q.length() < 2 || q.length() > 100) return List.of();
         String country = (gl == null || gl.isBlank()) ? "in" : gl.trim().toLowerCase(Locale.ROOT);
@@ -61,7 +61,8 @@ public class SearchSuggestionService {
         CacheEntry cached = cache.get(cacheKey);
         if (cached != null && System.currentTimeMillis() - cached.at < CACHE_TTL_MILLIS) return cached.values;
 
-        List<String> values = fetch(q, country, lang);
+        List<String> values = isConfigured() ? fetch(q, country, lang) : List.of();
+        if (values.isEmpty()) values = fetchYouTubeSuggest(q);
         if (cache.size() >= MAX_CACHE_ENTRIES) cache.clear();
         cache.put(cacheKey, new CacheEntry(values, System.currentTimeMillis()));
         return values;
@@ -90,6 +91,32 @@ public class SearchSuggestionService {
             return out;
         } catch (RestClientException ex) {
             log.warn("SearchApi autocomplete failed: {}", ex.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    /** Free keyless fallback: YouTube's own autocomplete (Google suggest, client=youtube). */
+    private List<String> fetchYouTubeSuggest(String query) {
+        try {
+            String url = "https://suggestqueries.google.com/complete/search"
+                    + "?client=firefox&ds=yt&q="
+                    + URLEncoder.encode(query, StandardCharsets.UTF_8)
+                    + "&hl=en";
+            JsonNode response = restTemplate.getForObject(URI.create(url), JsonNode.class);
+            List<String> out = new ArrayList<>();
+            if (response != null && response.isArray() && response.size() > 1
+                    && response.get(1).isArray()) {
+                for (JsonNode item : response.get(1)) {
+                    String value = item.asText(null);
+                    if (value != null && !value.isBlank()) {
+                        out.add(value.trim());
+                        if (out.size() >= 10) break;
+                    }
+                }
+            }
+            return out;
+        } catch (RestClientException ex) {
+            log.warn("YouTube suggest fallback failed: {}", ex.getClass().getSimpleName());
             return List.of();
         }
     }
