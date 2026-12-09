@@ -128,7 +128,12 @@ public class LocalTranscriptProvider {
         try {
             JsonNode root = null;
             String usedClient = null;
+            long deadline = System.currentTimeMillis() + 30_000L; // stay under frontend timeout
             for (String[] client : INNERTUBE_CLIENTS) {
+                if (System.currentTimeMillis() > deadline) {
+                    log.info("innertube client loop deadline reached for {}", videoId);
+                    break;
+                }
                 String clientJson;
                 if ("ANDROID".equals(client[0])) {
                     clientJson = "{\"clientName\":\"ANDROID\",\"clientVersion\":\""
@@ -212,6 +217,56 @@ public class LocalTranscriptProvider {
             log.warn("direct YouTube captions failed for {}: {}", videoId, e.getMessage());
             return null;
         }
+    }
+
+    /** Diagnostic: probe each Innertube client and report HTTP status + track
+       count, without fetching caption text or calling paid providers. */
+    public java.util.List<java.util.Map<String, Object>> probeInnertubeClients(String videoId) {
+        java.util.List<java.util.Map<String, Object>> out = new ArrayList<>();
+        for (String[] client : INNERTUBE_CLIENTS) {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("client", client[0]);
+            try {
+                String clientJson = "ANDROID".equals(client[0])
+                        ? "{\"clientName\":\"ANDROID\",\"clientVersion\":\"" + client[1]
+                          + "\",\"androidSdkVersion\":" + client[2] + "}"
+                        : "{\"clientName\":\"" + client[0] + "\",\"clientVersion\":\""
+                          + client[1] + "\",\"hl\":\"en\"}";
+                String body = "{\"context\":{\"client\":" + clientJson + "},"
+                        + "\"contentCheckOk\":true,\"racyCheckOk\":true,"
+                        + "\"videoId\":\"" + videoId + "\"}";
+                java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
+                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player"
+                                + "?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Content-Type", "application/json")
+                        .header("User-Agent", client[3])
+                        .header("X-YouTube-Client-Name", client[0])
+                        .header("X-YouTube-Client-Version", client[1])
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                        .build();
+                java.net.http.HttpResponse<String> res = java.net.http.HttpClient.newHttpClient()
+                        .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                row.put("httpStatus", res.statusCode());
+                if (res.statusCode() == 200 && res.body() != null) {
+                    JsonNode root = objectMapper.readTree(res.body());
+                    JsonNode tracks = root.path("captions")
+                            .path("playerCaptionsTracklistRenderer").path("captionTracks");
+                    row.put("playability", root.path("playabilityStatus").path("status").asText("?"));
+                    row.put("captionTracks", tracks.isArray() ? tracks.size() : 0);
+                    java.util.List<String> langs = new ArrayList<>();
+                    if (tracks.isArray()) for (JsonNode t : tracks) langs.add(t.path("languageCode").asText(""));
+                    row.put("languages", langs);
+                } else {
+                    row.put("bodySnippet", res.body() == null ? "" :
+                            res.body().substring(0, Math.min(150, res.body().length())).replaceAll("\s+", " "));
+                }
+            } catch (Exception e) {
+                row.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+            out.add(row);
+        }
+        return out;
     }
 
     /** Parse YouTube timedtext XML: <p t="ms" d="ms">text<s t= d=>word</s>...</p> */

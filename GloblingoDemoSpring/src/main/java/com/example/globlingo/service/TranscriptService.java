@@ -74,6 +74,7 @@ public class TranscriptService {
     }
 
     private TranscriptResponse fetchTranscript(String videoId, String lang) {
+        long requestStart = System.currentTimeMillis();
         // Free first: YouTube's own caption tracks via the Innertube ANDROID
         // player API. Costs zero paid-provider credits when captions exist.
         TranscriptResponse direct = localProvider.fetchDirectYouTube(videoId, lang);
@@ -101,7 +102,12 @@ public class TranscriptService {
             cacheResponse(videoId + "|" + lang, scraped);
             return scraped;
         } catch (YouTubeApiException scrapeError) {
-            // Local providers (yt-dlp captions / whisper) remain the last resort.
+            // Local providers (yt-dlp captions / whisper) remain the last resort —
+            // skip them when the frontend's ~30s budget is already spent.
+            if (System.currentTimeMillis() - requestStart > 25_000L) {
+                log.info("Skipping yt-dlp/whisper for {} lang={}: time budget exhausted", videoId, lang);
+                throw scrapeError;
+            }
             TranscriptResponse local = tryLocalProviders(videoId, lang);
             if (local != null) {
                 cacheResponse(videoId + "|" + lang, local);
