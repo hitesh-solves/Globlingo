@@ -339,6 +339,8 @@ public class TranscriptService {
             providerCode = errorBody.path("error").asText(null);
         } catch (Exception ignored) { /* Non-JSON error body. */ }
         int status = exception.getStatusCode().value();
+        org.slf4j.LoggerFactory.getLogger(TranscriptService.class)
+                .warn("Supadata transcript HTTP {} code={} message={}", status, providerCode, providerMessage);
         if (status == 401 || status == 403) {
             return new YouTubeApiException(503,
                     "The transcript service rejected the configured API key (" + (providerCode != null ? providerCode : status) + ").");

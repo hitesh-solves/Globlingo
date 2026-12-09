@@ -126,11 +126,17 @@ public class LocalTranscriptProvider {
                     .build();
             java.net.http.HttpResponse<String> res = java.net.http.HttpClient.newHttpClient()
                     .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (res.statusCode() != 200 || res.body() == null) return null;
+            if (res.statusCode() != 200 || res.body() == null) {
+                log.info("innertube player API HTTP {} for {}", res.statusCode(), videoId);
+                return null;
+            }
             JsonNode root = objectMapper.readTree(res.body());
             JsonNode tracks = root.path("captions")
                     .path("playerCaptionsTracklistRenderer").path("captionTracks");
-            if (!tracks.isArray() || tracks.isEmpty()) return null;
+            if (!tracks.isArray() || tracks.isEmpty()) {
+                log.info("innertube player API returned no captionTracks for {}", videoId);
+                return null;
+            }
             String want = lang == null ? "en" : lang.toLowerCase(Locale.ROOT);
             JsonNode chosen = null;
             // Pass 1: exact language, prefer manual (non-ASR) captions.
@@ -149,7 +155,10 @@ public class LocalTranscriptProvider {
             String trackLang = chosen.path("languageCode").asText(lang);
             if (baseUrl == null) return null;
             String xml = httpGet(baseUrl, "application/xml");
-            if (xml == null || xml.isBlank()) return null;
+            if (xml == null || xml.isBlank()) {
+                log.info("timedtext fetch failed for {} lang={}", videoId, trackLang);
+                return null;
+            }
             List<TranscriptResponse.TranscriptChunk> chunks = parseTimedTextXml(xml);
             if (chunks.isEmpty()) return null;
             log.info("direct YouTube captions for {} lang={}: {} chunks", videoId, lang, chunks.size());

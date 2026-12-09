@@ -1,6 +1,7 @@
 package com.example.globlingo.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +34,8 @@ public class SearchSuggestionService {
     private static final int MAX_CACHE_ENTRIES = 500;
 
     private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private volatile long searchApiDisabledUntil = 0;
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     @Value("${searchapi.api-key:}")
@@ -69,6 +72,7 @@ public class SearchSuggestionService {
     }
 
     private List<String> fetch(String query, String gl, String hl) {
+        if (System.currentTimeMillis() < searchApiDisabledUntil) return List.of();
         try {
             String url = BASE_URL
                     + "?engine=youtube_autocomplete"
@@ -90,7 +94,14 @@ public class SearchSuggestionService {
             }
             return out;
         } catch (RestClientException ex) {
-            log.warn("SearchApi autocomplete failed: {}", ex.getClass().getSimpleName());
+            int status = ex instanceof org.springframework.web.client.HttpStatusCodeException h
+                    ? h.getStatusCode().value() : -1;
+            if (status == 429) {
+                searchApiDisabledUntil = System.currentTimeMillis() + 10 * 60 * 1000L;
+                log.warn("SearchApi rate-limited (429); backing off for 10 minutes");
+            } else {
+                log.warn("SearchApi autocomplete failed: {}", ex.getClass().getSimpleName());
+            }
             return List.of();
         }
     }
@@ -102,7 +113,8 @@ public class SearchSuggestionService {
                     + "?client=firefox&ds=yt&q="
                     + URLEncoder.encode(query, StandardCharsets.UTF_8)
                     + "&hl=en";
-            JsonNode response = restTemplate.getForObject(URI.create(url), JsonNode.class);
+            String raw = restTemplate.getForObject(URI.create(url), String.class);
+            JsonNode response = raw == null ? null : objectMapper.readTree(raw);
             List<String> out = new ArrayList<>();
             if (response != null && response.isArray() && response.size() > 1
                     && response.get(1).isArray()) {
@@ -115,7 +127,7 @@ public class SearchSuggestionService {
                 }
             }
             return out;
-        } catch (RestClientException ex) {
+        } catch (RestClientException | java.io.IOException ex) {
             log.warn("YouTube suggest fallback failed: {}", ex.getClass().getSimpleName());
             return List.of();
         }
