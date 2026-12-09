@@ -36,6 +36,7 @@ public class TranscriptService {
     private final LocalTranscriptProvider localProvider;
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final Map<String, java.util.concurrent.CompletableFuture<TranscriptResponse>> inFlight = new ConcurrentHashMap<>();
+    private volatile long supadataQuotaUntil = 0;
 
     @Value("${transcript.supadata.api-key:}")
     private String apiKey;
@@ -251,6 +252,10 @@ public class TranscriptService {
     }
 
     private TranscriptResponse fetchFromSupadata(String videoId, String lang) {
+        if (System.currentTimeMillis() < supadataQuotaUntil) {
+            throw new YouTubeApiException(503,
+                    "The transcript service quota is exhausted. Please try again later.");
+        }
         if (apiKey == null || apiKey.isBlank()) {
             throw new YouTubeApiException(503,
                     "Subtitles are not configured on the backend. Set SUPADATA_API_KEY to enable transcript retrieval.");
@@ -293,6 +298,7 @@ public class TranscriptService {
                         "Subtitles are not available for this video.");
             }
             if ("limit-exceeded".equals(code) || "upgrade-required".equals(code)) {
+                supadataQuotaUntil = System.currentTimeMillis() + 30 * 60 * 1000L;
                 throw new YouTubeApiException(503,
                         "The transcript service quota is exhausted. Please try again later.");
             }
@@ -364,6 +370,8 @@ public class TranscriptService {
             return new YouTubeApiException(404, "Subtitles are not available for this video.");
         }
         if (status == 429 || "limit-exceeded".equals(providerCode) || "upgrade-required".equals(providerCode)) {
+            supadataQuotaUntil = System.currentTimeMillis() + 30 * 60 * 1000L;
+            log.warn("Supadata quota exhausted; skipping Supadata for 30 minutes");
             return new YouTubeApiException(503,
                     "The transcript service quota is exhausted. Please try again later.");
         }

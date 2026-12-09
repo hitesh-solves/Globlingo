@@ -108,29 +108,62 @@ public class LocalTranscriptProvider {
         }
     }
 
-    /** Free fallback: YouTube Innertube player API (ANDROID client) returns
-       signed captionTracks whose timedtext URLs work without PO tokens —
-       the same path yt-dlp uses, but without JS signature deciphering. */
+    /** Innertube client identities tried in order. YouTube applies different
+       bot-check thresholds per client; datacenter IPs (Render) may 403 one
+       client while another still works. */
+    private static final String[][] INNERTUBE_CLIENTS = {
+        {"ANDROID", "20.10.38", "30",
+         "com.google.android.youtube/20.10.38 (Linux; U; Android 11)"},
+        {"IOS", "20.10.4",
+         "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)", ""},
+        {"TVHTML5", "7.20250205.16.00",
+         "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.133771-gold", ""},
+        {"WEB", "2.20250205.01.00",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", ""},
+    };
+
+    /** Free fallback: YouTube Innertube player API returns signed captionTracks
+       whose timedtext URLs work without PO tokens. */
     public TranscriptResponse fetchDirectYouTube(String videoId, String lang) {
         try {
-            String body = "{\"context\":{\"client\":{\"clientName\":\"ANDROID\","
-                    + "\"clientVersion\":\"20.10.38\",\"androidSdkVersion\":30}},"
-                    + "\"videoId\":\"" + videoId + "\"}";
-            java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
-                    .uri(URI.create("https://www.youtube.com/youtubei/v1/player"
-                            + "?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
-                    .timeout(Duration.ofSeconds(25))
-                    .header("Content-Type", "application/json")
-                    .header("User-Agent", "com.google.android.youtube/20.10.38 (Linux; U; Android 11)")
-                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                    .build();
-            java.net.http.HttpResponse<String> res = java.net.http.HttpClient.newHttpClient()
-                    .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (res.statusCode() != 200 || res.body() == null) {
-                log.info("innertube player API HTTP {} for {}", res.statusCode(), videoId);
-                return null;
+            JsonNode root = null;
+            String usedClient = null;
+            for (String[] client : INNERTUBE_CLIENTS) {
+                String clientJson;
+                if ("ANDROID".equals(client[0])) {
+                    clientJson = "{\"clientName\":\"ANDROID\",\"clientVersion\":\""
+                            + client[1] + "\",\"androidSdkVersion\":" + client[2] + "}";
+                } else {
+                    clientJson = "{\"clientName\":\"" + client[0]
+                            + "\",\"clientVersion\":\"" + client[1] + "\",\"hl\":\"en\"}";
+                }
+                String body = "{\"context\":{\"client\":" + clientJson + "},"
+                        + "\"contentCheckOk\":true,\"racyCheckOk\":true,"
+                        + "\"videoId\":\"" + videoId + "\"}";
+                java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
+                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player"
+                                + "?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Content-Type", "application/json")
+                        .header("User-Agent", client[3])
+                        .header("X-YouTube-Client-Name", client[0])
+                        .header("X-YouTube-Client-Version", client[1])
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                        .build();
+                java.net.http.HttpResponse<String> res = java.net.http.HttpClient.newHttpClient()
+                        .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                String snippet = res.body() == null ? "" : res.body().substring(0, Math.min(200, res.body().length()));
+                if (res.statusCode() != 200 || res.body() == null) {
+                    log.info("innertube {} HTTP {} for {}: {}", client[0], res.statusCode(), videoId,
+                            snippet.replaceAll("\s+", " "));
+                    continue;
+                }
+                root = objectMapper.readTree(res.body());
+                usedClient = client[0];
+                break;
             }
-            JsonNode root = objectMapper.readTree(res.body());
+            if (root == null) return null;
+            log.info("innertube player API OK via {} for {}", usedClient, videoId);
             JsonNode tracks = root.path("captions")
                     .path("playerCaptionsTracklistRenderer").path("captionTracks");
             if (!tracks.isArray() || tracks.isEmpty()) {
