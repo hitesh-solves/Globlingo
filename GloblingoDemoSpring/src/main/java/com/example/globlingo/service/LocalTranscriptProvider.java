@@ -235,9 +235,10 @@ public class LocalTranscriptProvider {
        count, without fetching caption text or calling paid providers. */
     public java.util.List<java.util.Map<String, Object>> probeInnertubeClients(String videoId) {
         java.util.List<java.util.Map<String, Object>> out = new ArrayList<>();
+        for (String host : INNERTUBE_HOSTS) {
         for (String[] client : INNERTUBE_CLIENTS) {
             java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
-            row.put("client", client[0]);
+            row.put("client", client[0] + "@" + java.net.URI.create(host).getHost());
             try {
                 String clientJson = "ANDROID".equals(client[0])
                         ? "{\"clientName\":\"ANDROID\",\"clientVersion\":\"" + client[1]
@@ -248,7 +249,7 @@ public class LocalTranscriptProvider {
                         + "\"contentCheckOk\":true,\"racyCheckOk\":true,"
                         + "\"videoId\":\"" + videoId + "\"}";
                 java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
-                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
+                        .uri(URI.create(host))
                         .timeout(Duration.ofSeconds(15))
                         .header("Content-Type", "application/json")
                         .header("User-Agent", client[3])
@@ -276,6 +277,7 @@ public class LocalTranscriptProvider {
                 row.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
             }
             out.add(row);
+        }
         }
         return out;
     }
