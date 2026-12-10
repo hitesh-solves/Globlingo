@@ -122,6 +122,15 @@ public class LocalTranscriptProvider {
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", ""},
     };
 
+    /** Alternate official hosts for the same Innertube API — Google applies
+       bot rules per-frontend, so a different hostname may not share the ban. */
+    private static final String[] INNERTUBE_HOSTS = {
+        "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+        "https://music.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+        "https://youtubei.googleapis.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+        "https://www.youtube-nocookie.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+    };
+
     /** Free fallback: YouTube Innertube player API returns signed captionTracks
        whose timedtext URLs work without PO tokens. */
     public TranscriptResponse fetchDirectYouTube(String videoId, String lang) {
@@ -129,10 +138,12 @@ public class LocalTranscriptProvider {
             JsonNode root = null;
             String usedClient = null;
             long deadline = System.currentTimeMillis() + 30_000L; // stay under frontend timeout
+            outer:
+            for (String host : INNERTUBE_HOSTS) {
             for (String[] client : INNERTUBE_CLIENTS) {
                 if (System.currentTimeMillis() > deadline) {
                     log.info("innertube client loop deadline reached for {}", videoId);
-                    break;
+                    break outer;
                 }
                 String clientJson;
                 if ("ANDROID".equals(client[0])) {
@@ -146,8 +157,7 @@ public class LocalTranscriptProvider {
                         + "\"contentCheckOk\":true,\"racyCheckOk\":true,"
                         + "\"videoId\":\"" + videoId + "\"}";
                 java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
-                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player"
-                                + "?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
+                        .uri(URI.create(host))
                         .timeout(Duration.ofSeconds(15))
                         .header("Content-Type", "application/json")
                         .header("User-Agent", client[3])
@@ -159,13 +169,15 @@ public class LocalTranscriptProvider {
                         .send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 String snippet = res.body() == null ? "" : res.body().substring(0, Math.min(200, res.body().length()));
                 if (res.statusCode() != 200 || res.body() == null) {
-                    log.info("innertube {} HTTP {} for {}: {}", client[0], res.statusCode(), videoId,
+                    log.info("innertube {}@{} HTTP {} for {}: {}", client[0],
+                            java.net.URI.create(host).getHost(), res.statusCode(), videoId,
                             snippet.replaceAll("\s+", " "));
                     continue;
                 }
                 root = objectMapper.readTree(res.body());
-                usedClient = client[0];
-                break;
+                usedClient = client[0] + "@" + java.net.URI.create(host).getHost();
+                break outer;
+            }
             }
             if (root == null) return null;
             log.info("innertube player API OK via {} for {}", usedClient, videoId);
@@ -236,8 +248,7 @@ public class LocalTranscriptProvider {
                         + "\"contentCheckOk\":true,\"racyCheckOk\":true,"
                         + "\"videoId\":\"" + videoId + "\"}";
                 java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
-                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player"
-                                + "?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
+                        .uri(URI.create("https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"))
                         .timeout(Duration.ofSeconds(15))
                         .header("Content-Type", "application/json")
                         .header("User-Agent", client[3])
